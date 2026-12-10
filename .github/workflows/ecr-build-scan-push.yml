@@ -53,7 +53,9 @@ permissions:
 
 jobs:
   build-scan-push:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest (26.04) ships Docker 29 with the containerd image
+    # store, which pushes an OCI image index that AWS Lambda rejects.
+    runs-on: ubuntu-24.04
     outputs:
       image_tag: ${{ steps.push.outputs.image_tag }}
 
@@ -75,6 +77,11 @@ jobs:
           push: false
           tags: app:${{ inputs.image-tag }}
           load: true
+          # AWS Lambda only accepts single-image manifests. Attestations turn the
+          # pushed image into an OCI image index, which Lambda rejects with
+          # "image manifest, config or layer media type ... is not supported".
+          provenance: false
+          sbom: false
 
       - name: Scan container image with Inspector
         uses: aws-actions/vulnerability-scan-github-action-for-amazon-inspector@v1.6.1
