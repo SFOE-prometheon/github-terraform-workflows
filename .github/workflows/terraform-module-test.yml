@@ -176,7 +176,8 @@ jobs:
           echo "docs_version=$docs" >> "$GITHUB_OUTPUT"
 
       - name: Check terraform-docs version
-        if: ${{ inputs.tool_versions_from_mise }}
+        # runs even if the previous check failed, so one run reports all problems
+        if: ${{ !cancelled() && inputs.tool_versions_from_mise && steps.resolve.outcome == 'success' }}
         env:
           MISE_DOCS_VERSION: ${{ steps.resolve.outputs.docs_version }}
         run: |
@@ -189,7 +190,8 @@ jobs:
       # Same rule as the tooling-guard hook (hooks/tooling-guard.sh): every reference to github-terraform-workflows
       # (workflow uses:, mise include, pre-commit rev) must name one commit. Keep both in sync.
       - name: Check github-terraform-workflows references
-        if: ${{ inputs.tool_versions_from_mise }}
+        # runs even if the previous check failed, so one run reports all problems
+        if: ${{ !cancelled() && inputs.tool_versions_from_mise && steps.resolve.outcome == 'success' }}
         run: |
           set -euo pipefail
           shopt -s nullglob
