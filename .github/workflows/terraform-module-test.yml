@@ -83,6 +83,11 @@ on:
         default: ''
         required: false
         type: string
+      tool_versions_from_mise:
+        description: 'Resolve the OpenTofu, tflint and trivy versions from the calling repository''s mise config (which includes tooling/terraform-module.mise.toml of this repository) instead of tofu_version, tflint_version and trivy_version. Also checks the terraform-docs version and that all references to this repository use the same commit.'
+        default: false
+        required: false
+        type: boolean
     secrets:
       GH_APP_PRIVATE_KEY:
         required: true   
@@ -95,9 +100,118 @@ on:
       TERRAFORM_MODULES_APP_PRIVATE_KEY:
         required: false
 
+env:
+  # terraform-docs version bundled in the docs action (terraform-docs/gh-actions@v1.3.0, see the docs job).
+  # Must equal terraform-docs in tooling/terraform-module.mise.toml. Update both together with the action.
+  TERRAFORM_DOCS_BUNDLED_VERSION: '0.19.0'
+  # mise version used to resolve tool versions (>= min_version in tooling/terraform-module.mise.toml)
+  MISE_VERSION: '2026.12.3'
+
 jobs:
 
+  # Resolves the tool versions for all other jobs. It always runs: when tool_versions_from_mise is off it only passes
+  # the version inputs through, because a skipped job would also skip every job that needs it.
+  tool-versions:
+    runs-on: ${{ inputs.github_runner }}
+    outputs:
+      tofu_version: ${{ steps.resolve.outputs.tofu_version }}
+      tflint_version: ${{ steps.resolve.outputs.tflint_version }}
+      trivy_version: ${{ steps.resolve.outputs.trivy_version }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+    steps:
+      - name: Checkout
+        if: ${{ inputs.tool_versions_from_mise }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Setup mise
+        if: ${{ inputs.tool_versions_from_mise }}
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install: false
+          cache: false
+
+      - name: Resolve tool versions
+        id: resolve
+        env:
+          FROM_MISE: ${{ inputs.tool_versions_from_mise }}
+          INPUT_TOFU_VERSION: ${{ inputs.tofu_version }}
+          INPUT_TFLINT_VERSION: ${{ inputs.tflint_version }}
+          INPUT_TRIVY_VERSION: ${{ inputs.trivy_version }}
+        run: |
+          set -euo pipefail
+          if [[ "$FROM_MISE" != "true" ]]; then
+            echo "tool_versions_from_mise is off, using the version inputs"
+            {
+              echo "tofu_version=$INPUT_TOFU_VERSION"
+              echo "tflint_version=$INPUT_TFLINT_VERSION"
+              echo "trivy_version=$INPUT_TRIVY_VERSION"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          declare -A v
+          missing=()
+          for t in opentofu tflint trivy terraform-docs; do
+            v[$t]=$(mise current "$t" 2>/dev/null | awk '{print $1}' || true)
+            v[$t]=${v[$t]#v}
+            [[ -n "${v[$t]}" ]] || missing+=("$t")
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::tool_versions_from_mise is on, but mise resolves no version for: ${missing[*]}. Add a mise.toml to the repository root that includes tooling/terraform-module.mise.toml of SFOE-prometheon/github-terraform-workflows (see its README)."
+            exit 1
+          fi
+          tofu=${v[opentofu]} tflint=${v[tflint]} trivy=${v[trivy]} docs=${v[terraform-docs]}
+          echo "Resolved from mise: opentofu $tofu, tflint $tflint, trivy $trivy, terraform-docs $docs"
+          {
+            echo "tofu_version=$tofu"
+            echo "tflint_version=v$tflint"
+            echo "trivy_version=v$trivy"
+          } >> "$GITHUB_OUTPUT"
+          echo "docs_version=$docs" >> "$GITHUB_OUTPUT"
+
+      - name: Check terraform-docs version
+        if: ${{ inputs.tool_versions_from_mise }}
+        env:
+          MISE_DOCS_VERSION: ${{ steps.resolve.outputs.docs_version }}
+        run: |
+          if [[ "$MISE_DOCS_VERSION" != "${TERRAFORM_DOCS_BUNDLED_VERSION#v}" ]]; then
+            echo "::error::terraform-docs from mise is $MISE_DOCS_VERSION, but the docs job runs the version bundled in terraform-docs/gh-actions, $TERRAFORM_DOCS_BUNDLED_VERSION. Pin terraform-docs $TERRAFORM_DOCS_BUNDLED_VERSION in tooling/terraform-module.mise.toml."
+            exit 1
+          fi
+          echo "terraform-docs $MISE_DOCS_VERSION matches the docs action"
+
+      # Same rule as the tooling-guard hook (hooks/tooling-guard.sh): every reference to github-terraform-workflows
+      # (workflow uses:, mise include, pre-commit rev) must name one commit. Keep both in sync.
+      - name: Check github-terraform-workflows references
+        if: ${{ inputs.tool_versions_from_mise }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          refs=$(
+            {
+              files=(.github/workflows/*.yml .github/workflows/*.yaml)
+              (( ${#files[@]} )) && grep -sHioE 'sfoe-prometheon/github-terraform-workflows/\.github/workflows/[^@[:space:]]+@[^[:space:]#"]+' "${files[@]}" | sed -E 's/^([^:]+):.*@/\1 (uses): /'
+              files=(mise.toml .mise.toml)
+              (( ${#files[@]} )) && grep -sHioE 'github-terraform-workflows\.git//[^?"[:space:]]*\?ref=[^"&[:space:]]+' "${files[@]}" | sed -E 's/^([^:]+):.*\?ref=/\1 (include): /'
+              [[ -f .pre-commit-config.yaml ]] && awk 'tolower($0) ~ /repo:[[:space:]]*["\047]?https:\/\/github\.com\/sfoe-prometheon\/github-terraform-workflows/ {f=1; next} f && /^[[:space:]]*rev:/ {sub(/.*rev:[[:space:]]*/, ""); sub(/[[:space:]#].*/, ""); gsub(/["\047]/, ""); print ".pre-commit-config.yaml (rev): " $0; f=0}' .pre-commit-config.yaml
+            } || true
+          )
+          echo "References to github-terraform-workflows:"
+          echo "${refs:-none}"
+          if [[ $(printf '%s\n' "$refs" | awk -F': ' 'NF > 1 {print $NF}' | sort -u | wc -l) -gt 1 ]]; then
+            echo "::error::The repository references github-terraform-workflows at more than one commit. Use the same commit SHA in the workflow uses: lines, the mise.toml include and the pre-commit rev:%0A${refs//$'\n'/%0A}"
+            exit 1
+          fi
+
   fmt:
+    needs:
+      - tool-versions
     runs-on: ${{ inputs.github_runner }}
     outputs:
       fmt_status: ${{ steps.fmt.outcome }}
@@ -121,7 +235,7 @@ jobs:
       - name: Setup OpenTofu
         uses: opentofu/setup-opentofu@v1
         with:
-          tofu_version: ${{ inputs.tofu_version }}
+          tofu_version: ${{ needs.tool-versions.outputs.tofu_version }}
 
       - name: OpenTofu Format
         id: fmt
@@ -149,6 +263,7 @@ jobs:
 
   docs:
     needs:
+      - tool-versions
       - fmt
     if: ${{ needs.fmt.outputs.diff_exists == 'false' }}
     runs-on: ${{ inputs.github_runner }}
@@ -177,6 +292,7 @@ jobs:
 
       - name: Docs
         id: docs
+        # bundles terraform-docs, see TERRAFORM_DOCS_BUNDLED_VERSION when changing this version
         uses: terraform-docs/gh-actions@v1.3.0
         with:
           working-dir: ${{ inputs.tofu_working_directory }}
@@ -190,6 +306,7 @@ jobs:
 
   lint:
     needs:
+      - tool-versions
       - fmt
       - docs
     if: ${{ needs.fmt.outputs.diff_exists == 'false' && needs.docs.outputs.diff_exists == 'false' }}
@@ -228,7 +345,7 @@ jobs:
         with:
           github_token: ${{ steps.generate-token.outputs.token }}
           working_directory: ${{ inputs.tofu_working_directory }}
-          tflint_version: ${{ inputs.tflint_version }}
+          tflint_version: ${{ needs.tool-versions.outputs.tflint_version }}
           reporter: github-pr-check
           fail_level: error
           filter_mode: nofilter
@@ -238,6 +355,7 @@ jobs:
 
   security:
     needs:
+      - tool-versions
       - fmt
       - docs
       - lint
@@ -275,7 +393,7 @@ jobs:
           trivy_flags: ""
           trivy_command: config
           trivy_target: .
-          trivy_version: ${{ inputs.trivy_version }}
+          trivy_version: ${{ needs.tool-versions.outputs.trivy_version }}
 
       - name: Run Trivy Quality Gate
         uses: reviewdog/action-trivy@v1
@@ -291,10 +409,11 @@ jobs:
           trivy_flags: "--severity CRITICAL,HIGH"
           trivy_command: config
           trivy_target: .
-          trivy_version: ${{ inputs.trivy_version }}
+          trivy_version: ${{ needs.tool-versions.outputs.trivy_version }}
 
   tofu-test:
     needs:
+      - tool-versions
       - fmt
       - docs
       - lint
@@ -354,7 +473,7 @@ jobs:
       - name: Setup OpenTofu
         uses: opentofu/setup-opentofu@v1
         with:
-          tofu_version: ${{ inputs.tofu_version }}
+          tofu_version: ${{ needs.tool-versions.outputs.tofu_version }}
           tofu_wrapper: false
 
       - name: Configure AWS credentials
@@ -398,6 +517,7 @@ jobs:
 
   workflow-summary:
     needs:
+      - tool-versions
       - fmt
       - docs
       - lint
