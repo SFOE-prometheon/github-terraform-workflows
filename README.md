@@ -361,6 +361,7 @@ jobs:
 | `tflint_repo_ref` | Ref or branch of tflint_repo | `main` | false |
 | `tflint_version` | Tflint version to use | `latest` | false |
 | `trivy_version` | Trivy version to use | `v0.61.1` | false |
+| `tool_versions_from_mise` | Resolve the OpenTofu, tflint and trivy versions from the caller's mise config instead of the version inputs, and run the version and reference checks (see [Local Checks for Module Repositories](#local-checks-for-module-repositories)) | `false` | false |
 | `commit_user` | Username which should be used for commits by github action | `github-actions` | false |
 | `commit_email` | Email which should be used for commits by github action | `noreply@github.com` | false |
 | `concurrency_group` | Name of concurrency group to manage concurrent github action runs | Auto-generated | false |
@@ -426,6 +427,92 @@ jobs:
       aws_oidc_role_arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
       tflint_repo: "nuvibit/github-tflint-config"
       tflint_repo_config_path: "aws/.tflint.hcl"
+```
+
+>## Local Checks for Module Repositories
+* **Purpose**: Run the checks of the module test workflow on a developer's machine, with the same tool versions as CI
+* **Target**: Terraform/OpenTofu module repositories that call `terraform-module-test.yml`
+* Tool versions are maintained once, in [`tooling/terraform-module.mise.toml`](tooling/terraform-module.mise.toml), and read by both [mise](https://mise.jdx.dev) and the PR workflow
+
+### Tool Versions
+`tooling/terraform-module.mise.toml` pins exact versions of OpenTofu, tflint, trivy, terraform-docs and pre-commit. A module repository includes it from its own `mise.toml`, pinned to a commit of this repository:
+
+```toml
+# mise.toml in the module repository
+include = ["git::https://github.com/SFOE-prometheon/github-terraform-workflows.git//tooling/terraform-module.mise.toml?ref=<commit-sha>"] # vN
+```
+
+* Use the commit SHA of the release the module's workflows are pinned to, with the release tag as a comment (`# vN`). A tag or branch name would let the tools change without a commit in the module repo.
+* A version bump here reaches a module only when the module moves its SHA, in a reviewable PR.
+* mise fetches includes only for trusted configs: run `mise trust` once in the module repo.
+* terraform-docs is not installed by CI. The docs job runs the binary bundled in `terraform-docs/gh-actions`, so the version in the central file must equal `TERRAFORM_DOCS_BUNDLED_VERSION` in `terraform-module-test.yml`. Bump both in the same PR.
+
+### CI: Tool Versions from mise
+With `tool_versions_from_mise: true`, the module test workflow takes its tool versions from the calling repository's mise config instead of `tofu_version`, `tflint_version` and `trivy_version`. A first job, `tool-versions`, reads them with `mise current` (nothing is installed) and passes them to the actions the workflow uses anyway: `opentofu/setup-opentofu` for fmt and test, `reviewdog/action-tflint` for lint and `reviewdog/action-trivy` for security. Reporting on the PR does not change.
+
+When opted in, `tool-versions` also fails the run before any other job if:
+* mise resolves no version for `opentofu`, `tflint`, `trivy` or `terraform-docs`, usually because `mise.toml` is missing
+* the terraform-docs version from mise differs from the one bundled in the docs action
+* the repository references this repository at more than one commit across its workflow `uses:` lines, its mise include and its pre-commit `rev`. This catches Dependabot PRs that bump only the workflow pins; bump the other two in the same PR.
+
+Without the input nothing changes: `tool-versions` passes the version inputs through and every job runs as before.
+
+### pre-commit Hooks
+This repository is also a [pre-commit](https://pre-commit.com) hook repository (`.pre-commit-hooks.yaml`). Together with generic hooks, [pre-commit-terraform](https://github.com/antonbabenko/pre-commit-terraform) and a Conventional Commits check, a commit runs the checks of the PR workflow before it is pushed:
+
+| Hook | Repository | Runs | Mirrors (CI job) |
+|------|------------|------|------------------|
+| `check-merge-conflict`, `end-of-file-fixer`, `trailing-whitespace`, `detect-private-key` | pre-commit/pre-commit-hooks | file hygiene | none |
+| `tooling-guard` | this repository | tools on `PATH` match mise; hook `rev`s are commit SHAs; one commit of this repository is referenced | `tool-versions` |
+| `tflint-config` | this repository | downloads `aws/.tflint.hcl` from `SFOE-prometheon/github-tflint-config` to `.tflint.hcl` (refreshed after 24 hours, kept when offline) | `lint` (config load) |
+| `terraform_fmt` | pre-commit-terraform | `tofu fmt` | `fmt` |
+| `terraform_validate` | pre-commit-terraform | `tofu validate` in the root module | catches errors before `tofu-test` |
+| `terraform_docs` | pre-commit-terraform | terraform-docs inject into `README.md`, sorted by required, same output as the action | `docs` |
+| `terraform_tflint` | pre-commit-terraform | tflint with `.tflint.hcl`, fails on errors | `lint` |
+| `trivy-examples` | this repository | `trivy config` on `examples/`, fails on CRITICAL or HIGH | `security` (quality gate) |
+| `conventional-pre-commit` | compilerla/conventional-pre-commit | commit message format (commit-msg stage) | semantic-release |
+
+`tofu test` is not a hook: the unit and smoke tests run in the `tofu-test` job.
+
+**Setup in a module repository** (templates in [`templates/terraform-module/`](templates/terraform-module/)):
+1. Copy `mise.toml` and `.pre-commit-config.yaml` into the repository root and append `gitignore` to `.gitignore`.
+2. Replace `<sha>` in both files with the commit SHA of the release the workflows use, and `vN` with its tag. The workflow `uses:` lines, the mise include and the pre-commit `rev` must name the same commit; `tooling-guard` and CI check it.
+3. Set `tool_versions_from_mise: true` in the workflow call.
+4. Document the developer setup in the module's README (see below).
+
+**Developer setup** (macOS, Linux and WSL; needs git, curl and python3, which standard Ubuntu and WSL installs include):
+```bash
+# once per machine: install mise (https://mise.jdx.dev/getting-started.html) and activate it in your shell profile
+eval "$(mise activate zsh)"   # or bash / fish
+# once per clone
+mise trust          # allow the include from github-terraform-workflows
+mise install        # OpenTofu, tflint, trivy, terraform-docs and pre-commit in the pinned versions
+pre-commit install  # installs the pre-commit and commit-msg git hooks
+```
+
+IDEs and GUI git clients often start git without your shell profile. Put mise's shims directory first on their `PATH` (`mise activate --shims`); otherwise `tooling-guard` fails and names the tool it found instead.
+
+On WSL, clone module repositories inside the Linux file system (for example `~/src`), not under `/mnt/c`. The hook scripts keep LF line endings through `.gitattributes`, and `tooling-guard` also reads configs with CRLF line endings.
+
+**Updating versions:**
+* Tools: change `tooling/terraform-module.mise.toml` here and release. Modules pick it up when they move their SHA.
+* Hooks of other repositories: run `pre-commit autoupdate --freeze` in a module and copy the result into the template here.
+* A module moves to a new release of this repository by replacing the SHA (and the `vN` comment) in its workflow `uses:` lines, `mise.toml` and `.pre-commit-config.yaml` in one PR. Dependabot only bumps the `uses:` lines; the CI reference check fails until the other two follow.
+
+```yaml
+jobs:
+  terraform-module-test:
+    permissions:
+      id-token: write
+      contents: read # tool-versions checks out the repository with GITHUB_TOKEN
+    uses: SFOE-prometheon/github-terraform-workflows/.github/workflows/terraform-module-test.yml@<commit-sha> # vN
+    with:
+      tool_versions_from_mise: true
+      aws_oidc_role_arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
+    secrets:
+      GH_APP_ID: ${{ secrets.GH_APP_ID }}
+      GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+      NTC_GITHUB_ACCESS_TOKEN: ${{ secrets.NTC_GITHUB_ACCESS_TOKEN }}
 ```
 
 >## Terraform Module Release Workflow

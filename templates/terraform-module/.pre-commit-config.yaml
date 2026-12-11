@@ -1,0 +1,71 @@
+# Local checks that mirror the PR pipeline (terraform-module-test.yml of github-terraform-workflows).
+# Setup and the meaning of each hook: README of SFOE-prometheon/github-terraform-workflows, "Local Checks for Module Repositories".
+#
+# Every rev is a commit SHA with the tag as a comment (pre-commit autoupdate --freeze). The tooling-guard hook enforces it.
+# The github-terraform-workflows rev must be the same commit as the workflow uses: lines and the mise.toml include.
+
+minimum_pre_commit_version: "4.7.0"
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+
+repos:
+  # generic hygiene
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: detect-private-key
+
+  # tool versions and pins first, then the tflint config the lint hook needs
+  - repo: https://github.com/SFOE-prometheon/github-terraform-workflows
+    rev: <sha> # frozen: vN
+    hooks:
+      - id: tooling-guard
+      - id: tflint-config
+
+  # CI jobs fmt, docs and lint (OpenTofu instead of Terraform)
+  - repo: https://github.com/antonbabenko/pre-commit-terraform
+    rev: 52c56ec8f239981bed34adb0ef9bfc07d80639df # frozen: v1.110.0
+    hooks:
+      # fmt job: tofu fmt -recursive
+      - id: terraform_fmt
+        args:
+          - --hook-config=--tf-path=tofu
+      # validate the root module (fails before CI's tofu-test would)
+      - id: terraform_validate
+        files: ^[^/]+\.tf$
+        args:
+          - --hook-config=--tf-path=tofu
+          # re-init once when .terraform is stale (e.g. changed provider constraints)
+          - --hook-config=--retry-once-with-cleanup=true
+      # docs job: inject into README.md, sorted by required, same output as terraform-docs/gh-actions
+      - id: terraform_docs
+        files: ^[^/]+\.tf$
+        args:
+          - --hook-config=--path-to-file=README.md
+          - --hook-config=--add-to-existing-file=true
+          - --hook-config=--create-file-if-not-exist=false
+          - --args=--sort-by=required
+          # CI's docs job runs without tofu init: show the provider constraints, not the versions in .terraform.lock.hcl
+          - --args=--lockfile=false
+      # lint job: shared config from github-tflint-config, fails on errors like reviewdog's fail_level
+      - id: terraform_tflint
+        files: ^[^/]+\.tf$
+        args:
+          - --args=--config=__GIT_WORKING_DIR__/.tflint.hcl
+          - --args=--minimum-failure-severity=error
+
+  # security job: trivy quality gate on the examples
+  - repo: https://github.com/SFOE-prometheon/github-terraform-workflows
+    rev: <sha> # frozen: vN
+    hooks:
+      - id: trivy-examples
+
+  # releases are derived from Conventional Commits
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: 33b50eb042bee26eac0ee96ad84aa9c1b4dccdd8 # frozen: v4.5.0
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]

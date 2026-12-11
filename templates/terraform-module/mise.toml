@@ -1,0 +1,3 @@
+# Tool versions come from github-terraform-workflows. Do not pin tools here; change versions there.
+# <sha> is the commit the workflow uses: lines and the pre-commit rev point to, the comment names its release.
+include = ["git::https://github.com/SFOE-prometheon/github-terraform-workflows.git//tooling/terraform-module.mise.toml?ref=<sha>"] # vN
