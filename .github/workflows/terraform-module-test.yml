@@ -201,7 +201,7 @@ jobs:
               (( ${#files[@]} )) && grep -sHioE 'sfoe-prometheon/github-terraform-workflows/\.github/workflows/[^@[:space:]]+@[^[:space:]#"]+' "${files[@]}" | sed -E 's/^([^:]+):.*@/\1 (uses): /'
               files=(mise.toml .mise.toml)
               (( ${#files[@]} )) && grep -sHioE 'github-terraform-workflows\.git//[^?"[:space:]]*\?ref=[^"&[:space:]]+' "${files[@]}" | sed -E 's/^([^:]+):.*\?ref=/\1 (include): /'
-              [[ -f .pre-commit-config.yaml ]] && awk 'tolower($0) ~ /repo:[[:space:]]*["\047]?https:\/\/github\.com\/sfoe-prometheon\/github-terraform-workflows/ {f=1; next} f && /^[[:space:]]*rev:/ {sub(/.*rev:[[:space:]]*/, ""); sub(/[[:space:]#].*/, ""); gsub(/["\047]/, ""); print ".pre-commit-config.yaml (rev): " $0; f=0}' .pre-commit-config.yaml
+              [[ -f .pre-commit-config.yaml ]] && awk '{ sub(/\r$/, "") } tolower($0) ~ /repo:[[:space:]]*["\047]?https:\/\/github\.com\/sfoe-prometheon\/github-terraform-workflows/ {f=1; next} f && /^[[:space:]]*rev:/ {sub(/.*rev:[[:space:]]*/, ""); sub(/[[:space:]#].*/, ""); gsub(/["\047]/, ""); print ".pre-commit-config.yaml (rev): " $0; f=0}' .pre-commit-config.yaml
             } || true
           )
           echo "References to github-terraform-workflows:"
