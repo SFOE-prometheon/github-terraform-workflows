@@ -1,0 +1,3 @@
+# append to the module's .gitignore
+# tflint config downloaded by the tflint-config hook (source: SFOE-prometheon/github-tflint-config)
+.tflint.hcl
