@@ -101,9 +101,9 @@ on:
         required: false
 
 env:
-  # terraform-docs version bundled in the docs action (terraform-docs/gh-actions@v1.3.0, see the docs job).
+  # terraform-docs version bundled in the docs action (terraform-docs/gh-actions v1.4.1, see the docs job).
   # Must equal terraform-docs in tooling/terraform-module.mise.toml. Update both together with the action.
-  TERRAFORM_DOCS_BUNDLED_VERSION: '0.19.0'
+  TERRAFORM_DOCS_BUNDLED_VERSION: '0.20.0'
   # mise version used to resolve tool versions (>= min_version in tooling/terraform-module.mise.toml)
   MISE_VERSION: '2026.12.3'
 
@@ -293,7 +293,7 @@ jobs:
       - name: Docs
         id: docs
         # bundles terraform-docs, see TERRAFORM_DOCS_BUNDLED_VERSION when changing this version
-        uses: terraform-docs/gh-actions@v1.3.0
+        uses: terraform-docs/gh-actions@6de6da0cefcc6b4b7a5cbea4d79d97060733093c # v1.4.1
         with:
           working-dir: ${{ inputs.tofu_working_directory }}
           output-file: README.md
