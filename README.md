@@ -439,10 +439,10 @@ jobs:
 
 ```toml
 # mise.toml in the module repository
-include = ["git::https://github.com/SFOE-prometheon/github-terraform-workflows.git//tooling/terraform-module.mise.toml?ref=<commit-sha>"]
+include = ["git::https://github.com/SFOE-prometheon/github-terraform-workflows.git//tooling/terraform-module.mise.toml?ref=<commit-sha>"] # vN
 ```
 
-* Use the commit SHA of the release the module's workflows are pinned to. A tag or branch name would let the tools change without a commit in the module repo.
+* Use the commit SHA of the release the module's workflows are pinned to, with the release tag as a comment (`# vN`). A tag or branch name would let the tools change without a commit in the module repo.
 * A version bump here reaches a module only when the module moves its SHA, in a reviewable PR.
 * mise fetches includes only for trusted configs: run `mise trust` once in the module repo.
 * terraform-docs is not installed by CI. The docs job runs the binary bundled in `terraform-docs/gh-actions`, so the version in the central file must equal `TERRAFORM_DOCS_BUNDLED_VERSION` in `terraform-module-test.yml`. Bump both in the same PR.

@@ -1,7 +1,7 @@
 # Tool versions for Terraform module repositories.
 #
 # Module repos include this file from their mise.toml, pinned to a commit of this repository:
-#   include = ["git::https://github.com/SFOE-prometheon/github-terraform-workflows.git//tooling/terraform-module.mise.toml?ref=<sha>"]
+#   include = ["git::https://github.com/SFOE-prometheon/github-terraform-workflows.git//tooling/terraform-module.mise.toml?ref=<sha>"] # vN
 # The PR workflow (terraform-module-test.yml, input tool_versions_from_mise) reads the same versions, so a
 # developer's local checks and CI run identical tools. Pin exact versions only.
 #
