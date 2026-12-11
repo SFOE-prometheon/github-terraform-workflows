@@ -361,6 +361,7 @@ jobs:
 | `tflint_repo_ref` | Ref or branch of tflint_repo | `main` | false |
 | `tflint_version` | Tflint version to use | `latest` | false |
 | `trivy_version` | Trivy version to use | `v0.61.1` | false |
+| `tool_versions_from_mise` | Resolve the OpenTofu, tflint and trivy versions from the caller's mise config instead of the version inputs, and run the version and reference checks (see [Local Checks for Module Repositories](#local-checks-for-module-repositories)) | `false` | false |
 | `commit_user` | Username which should be used for commits by github action | `github-actions` | false |
 | `commit_email` | Email which should be used for commits by github action | `noreply@github.com` | false |
 | `concurrency_group` | Name of concurrency group to manage concurrent github action runs | Auto-generated | false |
@@ -426,6 +427,50 @@ jobs:
       aws_oidc_role_arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
       tflint_repo: "nuvibit/github-tflint-config"
       tflint_repo_config_path: "aws/.tflint.hcl"
+```
+
+>## Local Checks for Module Repositories
+* **Purpose**: Run the checks of the module test workflow on a developer's machine, with the same tool versions as CI
+* **Target**: Terraform/OpenTofu module repositories that call `terraform-module-test.yml`
+* Tool versions are maintained once, in [`tooling/terraform-module.mise.toml`](tooling/terraform-module.mise.toml), and read by both [mise](https://mise.jdx.dev) and the PR workflow
+
+### Tool Versions
+`tooling/terraform-module.mise.toml` pins exact versions of OpenTofu, tflint, trivy, terraform-docs and pre-commit. A module repository includes it from its own `mise.toml`, pinned to a commit of this repository:
+
+```toml
+# mise.toml in the module repository
+include = ["git::https://github.com/SFOE-prometheon/github-terraform-workflows.git//tooling/terraform-module.mise.toml?ref=<commit-sha>"]
+```
+
+* Use the commit SHA of the release the module's workflows are pinned to. A tag or branch name would let the tools change without a commit in the module repo.
+* A version bump here reaches a module only when the module moves its SHA, in a reviewable PR.
+* mise fetches includes only for trusted configs: run `mise trust` once in the module repo.
+* terraform-docs is not installed by CI. The docs job runs the binary bundled in `terraform-docs/gh-actions`, so the version in the central file must equal `TERRAFORM_DOCS_BUNDLED_VERSION` in `terraform-module-test.yml`. Bump both in the same PR.
+
+### CI: Tool Versions from mise
+With `tool_versions_from_mise: true`, the module test workflow takes its tool versions from the calling repository's mise config instead of `tofu_version`, `tflint_version` and `trivy_version`. A first job, `tool-versions`, reads them with `mise current` (nothing is installed) and passes them to the actions the workflow uses anyway: `opentofu/setup-opentofu` for fmt and test, `reviewdog/action-tflint` for lint and `reviewdog/action-trivy` for security. Reporting on the PR does not change.
+
+When opted in, `tool-versions` also fails the run before any other job if:
+* mise resolves no version for `opentofu`, `tflint`, `trivy` or `terraform-docs`, usually because `mise.toml` is missing
+* the terraform-docs version from mise differs from the one bundled in the docs action
+* the repository references this repository at more than one commit across its workflow `uses:` lines, its mise include and its pre-commit `rev`. This catches Dependabot PRs that bump only the workflow pins; bump the other two in the same PR.
+
+Without the input nothing changes: `tool-versions` passes the version inputs through and every job runs as before.
+
+```yaml
+jobs:
+  terraform-module-test:
+    permissions:
+      id-token: write
+      contents: read # tool-versions checks out the repository with GITHUB_TOKEN
+    uses: SFOE-prometheon/github-terraform-workflows/.github/workflows/terraform-module-test.yml@<commit-sha> # vN
+    with:
+      tool_versions_from_mise: true
+      aws_oidc_role_arn: ${{ vars.AWS_OIDC_ROLE_ARN }}
+    secrets:
+      GH_APP_ID: ${{ secrets.GH_APP_ID }}
+      GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+      NTC_GITHUB_ACCESS_TOKEN: ${{ secrets.NTC_GITHUB_ACCESS_TOKEN }}
 ```
 
 >## Terraform Module Release Workflow
