@@ -474,11 +474,83 @@ This repository is also a [pre-commit](https://pre-commit.com) hook repository (
 
 `tofu test` is not a hook: the unit and smoke tests run in the `tofu-test` job.
 
-**Setup in a module repository** (templates in [`templates/terraform-module/`](templates/terraform-module/)):
-1. Copy `mise.toml` and `.pre-commit-config.yaml` into the repository root and append `gitignore` to `.gitignore`.
-2. Replace `<sha>` in both files with the commit SHA of the release the workflows use, and `vN` with its tag. The workflow `uses:` lines, the mise include and the pre-commit `rev` must name the same commit; `tooling-guard` and CI check it.
-3. Set `tool_versions_from_mise: true` in the workflow call.
-4. Document the developer setup in the module's README (see below).
+**Setup in a module repository** (these files will move into the module template repository later):
+1. Add `mise.toml` with the include from [Tool Versions](#tool-versions).
+2. Add `.pre-commit-config.yaml`:
+   ```yaml
+   minimum_pre_commit_version: "4.7.0"
+   default_install_hook_types: [pre-commit, commit-msg]
+   default_stages: [pre-commit]
+
+   repos:
+     # generic hygiene
+     - repo: https://github.com/pre-commit/pre-commit-hooks
+       rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
+       hooks:
+         - id: check-merge-conflict
+         - id: end-of-file-fixer
+         - id: trailing-whitespace
+         - id: detect-private-key
+
+     # tool versions and pins first, then the tflint config the lint hook needs
+     - repo: https://github.com/SFOE-prometheon/github-terraform-workflows
+       rev: <commit-sha> # frozen: vN
+       hooks:
+         - id: tooling-guard
+         - id: tflint-config
+
+     # CI jobs fmt, docs and lint (OpenTofu instead of Terraform)
+     - repo: https://github.com/antonbabenko/pre-commit-terraform
+       rev: 52c56ec8f239981bed34adb0ef9bfc07d80639df # frozen: v1.110.0
+       hooks:
+         # fmt job: tofu fmt -recursive
+         - id: terraform_fmt
+           args:
+             - --hook-config=--tf-path=tofu
+         # validate the root module (fails before CI's tofu-test would)
+         - id: terraform_validate
+           files: ^[^/]+\.tf$
+           args:
+             - --hook-config=--tf-path=tofu
+             # re-init once when .terraform is stale (e.g. changed provider constraints)
+             - --hook-config=--retry-once-with-cleanup=true
+         # docs job: inject into README.md, sorted by required, same output as terraform-docs/gh-actions
+         - id: terraform_docs
+           files: ^[^/]+\.tf$
+           args:
+             - --hook-config=--path-to-file=README.md
+             - --hook-config=--add-to-existing-file=true
+             - --hook-config=--create-file-if-not-exist=false
+             - --args=--sort-by=required
+             # CI's docs job runs without tofu init: show the provider constraints, not the versions in .terraform.lock.hcl
+             - --args=--lockfile=false
+         # lint job: shared config from github-tflint-config, fails on errors like reviewdog's fail_level
+         - id: terraform_tflint
+           files: ^[^/]+\.tf$
+           args:
+             - --args=--config=__GIT_WORKING_DIR__/.tflint.hcl
+             - --args=--minimum-failure-severity=error
+
+     # security job: trivy quality gate on the examples
+     - repo: https://github.com/SFOE-prometheon/github-terraform-workflows
+       rev: <commit-sha> # frozen: vN
+       hooks:
+         - id: trivy-examples
+
+     # releases are derived from Conventional Commits
+     - repo: https://github.com/compilerla/conventional-pre-commit
+       rev: 33b50eb042bee26eac0ee96ad84aa9c1b4dccdd8 # frozen: v4.5.0
+       hooks:
+         - id: conventional-pre-commit
+           stages: [commit-msg]
+   ```
+3. Add `.tflint.hcl` (downloaded by the `tflint-config` hook) to `.gitignore`:
+   ```gitignore
+   .tflint.hcl
+   ```
+4. Replace `<commit-sha>` in `mise.toml` and `.pre-commit-config.yaml` with the commit SHA of the release the workflows use, and `vN` with its tag. The workflow `uses:` lines, the mise include and the pre-commit `rev` must name the same commit; `tooling-guard` and CI check it.
+5. Set `tool_versions_from_mise: true` in the workflow call (example at the end of this section).
+6. Document the developer setup in the module's README (see below).
 
 **Developer setup** (macOS, Linux and WSL; needs git, curl and python3, which standard Ubuntu and WSL installs include):
 ```bash
@@ -496,7 +568,7 @@ On WSL, clone module repositories inside the Linux file system (for example `~/s
 
 **Updating versions:**
 * Tools: change `tooling/terraform-module.mise.toml` here and release. Modules pick it up when they move their SHA.
-* Hooks of other repositories: run `pre-commit autoupdate --freeze` in a module and copy the result into the template here.
+* Hooks of other repositories: run `pre-commit autoupdate --freeze` in a module and copy the new `rev`s into the example config above.
 * A module moves to a new release of this repository by replacing the SHA (and the `vN` comment) in its workflow `uses:` lines, `mise.toml` and `.pre-commit-config.yaml` in one PR. Dependabot only bumps the `uses:` lines; the CI reference check fails until the other two follow.
 
 ```yaml
