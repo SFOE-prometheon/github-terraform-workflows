@@ -136,6 +136,10 @@ jobs:
           install: false
           cache: false
 
+      # Single source of the tool versions for all later jobs (needs.tool-versions.outputs.*).
+      # Opt-in off: passes the version inputs through unchanged, so existing callers see no difference.
+      # Opt-in on: reads the versions from the caller's mise config (mise.toml including
+      # tooling/terraform-module.mise.toml), the same versions developers get locally.
       - name: Resolve tool versions
         id: resolve
         env:
@@ -145,6 +149,7 @@ jobs:
           INPUT_TRIVY_VERSION: ${{ inputs.trivy_version }}
         run: |
           set -euo pipefail
+          # opt-in off: version inputs as they are (default "latest")
           if [[ "$FROM_MISE" != "true" ]]; then
             echo "tool_versions_from_mise is off, using the version inputs"
             {
@@ -155,6 +160,9 @@ jobs:
             exit 0
           fi
 
+          # opt-in on: `mise current <tool>` prints the configured version without installing anything;
+          # the jobs install the tools with their existing setup actions.
+          # A leading "v" is stripped so every version is plain X.Y.Z; empty means mise.toml is missing or incomplete.
           declare -A v
           missing=()
           for t in opentofu tflint trivy terraform-docs; do
@@ -168,6 +176,9 @@ jobs:
           fi
           tofu=${v[opentofu]} tflint=${v[tflint]} trivy=${v[trivy]} docs=${v[terraform-docs]}
           echo "Resolved from mise: opentofu $tofu, tflint $tflint, trivy $trivy, terraform-docs $docs"
+          # output formats follow the consuming actions: setup-opentofu takes X.Y.Z,
+          # reviewdog action-tflint and action-trivy take vX.Y.Z.
+          # docs_version is only used by the next step (terraform-docs is not installed, the docs action bundles it).
           {
             echo "tofu_version=$tofu"
             echo "tflint_version=v$tflint"
