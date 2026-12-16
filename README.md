@@ -550,7 +550,7 @@ This workflow automates the process of:
 | `image-tag` | Target ECR image tag | **Yes** | - |
 | `aws-region` | AWS region for ECR operations | No | `eu-central-1` |
 | `additional-tags` | Additional image tags to push (comma-separated, e.g. `latest,stable`) | No | `''` |
-| `image-manifest-only` | Push a single-platform image manifest without an image index (disables provenance and SBOM attestations). Required for AWS Lambda container images. | No | `false` |
+| `image-manifest-only` | Push a single-platform image manifest without an image index (disables the provenance attestation). Required for AWS Lambda container images. | No | `false` |
 
 ## Outputs
 
@@ -568,9 +568,9 @@ AWS Lambda does not accept image indexes or attestations and fails with:
 InvalidParameterValueException: The image manifest, config or layer media type for the source image ... is not supported.
 ```
 
-Set `image-manifest-only: true` for images deployed to AWS Lambda. The workflow then disables provenance and SBOM attestations and pushes the image manifest directly (`application/vnd.oci.image.manifest.v1+json`), without an index. Image content, tags and the Inspector scan are unchanged. See the [AWS Knowledge Center](https://repost.aws/knowledge-center/lambda-ecr-image-errors) for details.
+Set `image-manifest-only: true` for images deployed to AWS Lambda. The workflow then disables the provenance attestation and pushes the image manifest directly (`application/vnd.oci.image.manifest.v1+json`), without an index. Image content, tags and the Inspector scan are unchanged. See the [AWS Knowledge Center](https://repost.aws/knowledge-center/lambda-ecr-image-errors) for details.
 
-Leave the flag at `false` for other targets (ECS, EKS, ...) to keep the attestations.
+Leave the flag at `false` for other targets (ECS, EKS, ...) to keep the provenance attestation.
 
 ## Secrets
 
@@ -619,7 +619,7 @@ See the [aws-actions repo]([https://github.com/aws-actions/vulnerability-scan-gi
 
 1. **Checkout repository**: Clones the repository code
 2. **Configure AWS credentials**: Assumes the IAM role via OIDC
-3. **Build Docker image**: Creates the Docker image locally (without attestations if `image-manifest-only` is set)
+3. **Build Docker image**: Creates the Docker image locally (without provenance attestation if `image-manifest-only` is set)
 4. **Scan with Inspector**: Analyzes the image for vulnerabilities
 5. **Display results**: Shows vulnerability findings in Markdown format
 6. **Threshold check**: Fails if security thresholds are exceeded
