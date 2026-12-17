@@ -538,6 +538,7 @@ This workflow automates the process of:
 - ✅ OIDC authentication with AWS (no long-lived credentials)
 - ✅ Reusable across multiple repositories
 - ✅ Detailed vulnerability reports in Markdown format
+- ✅ Optional single image manifest push (no image index) for AWS Lambda
 
 ## Inputs
 
@@ -549,12 +550,27 @@ This workflow automates the process of:
 | `image-tag` | Target ECR image tag | **Yes** | - |
 | `aws-region` | AWS region for ECR operations | No | `eu-central-1` |
 | `additional-tags` | Additional image tags to push (comma-separated, e.g. `latest,stable`) | No | `''` |
+| `image-manifest-only` | Push a single-platform image manifest without an image index (disables the provenance attestation). Required for AWS Lambda container images. | No | `false` |
 
 ## Outputs
 
 | Output | Description |
 |--------|-------------|
 | `image-tag` | The image tag that was pushed to ECR |
+
+## Image Manifest vs. Image Index
+
+By default, `docker/build-push-action` adds a provenance attestation to the image. Since Docker 29 (GitHub `ubuntu-26.04` runners, containerd image store), this attestation is kept when the image is loaded and pushed, so the workflow pushes an OCI **image index** (`application/vnd.oci.image.index.v1+json`) that references the image and its attestation manifest.
+
+AWS Lambda does not accept image indexes or attestations and fails with:
+
+```
+InvalidParameterValueException: The image manifest, config or layer media type for the source image ... is not supported.
+```
+
+Set `image-manifest-only: true` for images deployed to AWS Lambda. The workflow then disables the provenance attestation and pushes the image manifest directly (`application/vnd.oci.image.manifest.v1+json`), without an index. Image content, tags and the Inspector scan are unchanged. See the [AWS Knowledge Center](https://repost.aws/knowledge-center/lambda-ecr-image-errors) for details.
+
+Leave the flag at `false` for other targets (ECS, EKS, ...) to keep the provenance attestation.
 
 ## Secrets
 
@@ -603,7 +619,7 @@ See the [aws-actions repo]([https://github.com/aws-actions/vulnerability-scan-gi
 
 1. **Checkout repository**: Clones the repository code
 2. **Configure AWS credentials**: Assumes the IAM role via OIDC
-3. **Build Docker image**: Creates the Docker image locally
+3. **Build Docker image**: Creates the Docker image locally (without provenance attestation if `image-manifest-only` is set)
 4. **Scan with Inspector**: Analyzes the image for vulnerabilities
 5. **Display results**: Shows vulnerability findings in Markdown format
 6. **Threshold check**: Fails if security thresholds are exceeded
@@ -647,6 +663,20 @@ build-scan-push:
     aws-region: us-east-1
   secrets:
     aws-role: ${{ secrets.SFOE_WORKLOAD_PIPELINE_ROLE_PROD }}
+```
+
+### AWS Lambda Container Image
+
+```yaml
+build-scan-push:
+  uses: SFOE-prometheon/github-terraform-workflows/.github/workflows/ecr-build-scan-push.yml@v15
+  with:
+    dockerfile: Dockerfile.lambda
+    ecr-repository: my-lambda-function
+    image-tag: ${{ github.event.release.tag_name }}
+    image-manifest-only: true
+  secrets:
+    aws-role: ${{ secrets.SFOE_WORKLOAD_PIPELINE_ROLE_DEV }}
 ```
 
 ### Multi-Environment Pipeline

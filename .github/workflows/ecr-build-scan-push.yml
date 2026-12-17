@@ -37,6 +37,12 @@ on:
         type: string
         default: ''
 
+      image-manifest-only:
+        description: 'Push a single-platform image manifest without an image index (disables the provenance attestation). Required for AWS Lambda container images.'
+        required: false
+        type: boolean
+        default: false
+
     outputs:
       image-tag:
         description: 'Image tag'
@@ -75,6 +81,13 @@ jobs:
           push: false
           tags: app:${{ inputs.image-tag }}
           load: true
+          # With `image-manifest-only`, produce a single-platform image manifest
+          # without an attestation manifest. Since Docker 29 (ubuntu-26.04 runners,
+          # containerd image store) `load` + `docker push` keeps buildx's default
+          # provenance attestation and pushes an image index, which AWS Lambda
+          # rejects: "The image manifest, config or layer media type ... is not
+          # supported".
+          provenance: ${{ !inputs.image-manifest-only }}
 
       - name: Scan container image with Inspector
         uses: aws-actions/vulnerability-scan-github-action-for-amazon-inspector@v1.6.1
