@@ -1,0 +1,27 @@
+# pre-commit hooks for Terraform/OpenTofu module repositories, see "Local Checks for Module Repositories" in README.md.
+# Reference this repository with rev set to the commit SHA the module's workflows use (and a "# frozen: vN" comment).
+
+- id: tooling-guard
+  name: tooling guard (tool versions, hook pins, workflow refs)
+  description: Fails when tofu, tflint, trivy or terraform-docs on PATH differ from the mise versions, when a hook repo is not pinned to a commit SHA, or when github-terraform-workflows is referenced at more than one commit.
+  entry: hooks/tooling-guard.sh
+  language: script
+  pass_filenames: false
+  always_run: true
+
+- id: tflint-config
+  name: tflint config from github-tflint-config
+  description: Downloads the tflint config CI uses to .tflint.hcl (refreshed after 24 hours, kept when offline).
+  entry: hooks/tflint-config.sh
+  language: script
+  pass_filenames: false
+  always_run: true
+  verbose: true
+
+- id: trivy-examples
+  name: trivy examples (CRITICAL, HIGH)
+  description: Runs trivy config on the examples directory and fails on CRITICAL or HIGH findings, like CI's security quality gate.
+  entry: hooks/trivy-examples.sh
+  language: script
+  pass_filenames: false
+  files: \.(tf|tfvars)$
